@@ -1,0 +1,141 @@
+name: Deploy Observability Stack to Production
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REGISTRY: <ecr_id>.dkr.ecr.us-east-1.amazonaws.com
+  ECS_CLUSTER: tiny-url-cluster
+  ECS_SERVICE: observability-stack-service
+  TASK_DEFINITION_FAMILY: observability-stack
+
+jobs:
+  build-and-deploy:
+    name: Build and Deploy to ECS
+    runs-on: ubuntu-latest
+    if: false  # Workflow desabilitado - mantido apenas como exemplo
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push Grafana image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./grafana
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.ECR_REGISTRY }}/grafana:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push Prometheus image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./prometheus
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.ECR_REGISTRY }}/prometheus:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push Loki image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./loki
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.ECR_REGISTRY }}/loki:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push Tempo image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./tempo
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.ECR_REGISTRY }}/tempo:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push OTEL Collector image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./otel-collector
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.ECR_REGISTRY }}/otel-collector:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push Nginx image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./nginx
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.ECR_REGISTRY }}/nginx-observability:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Register new ECS task definition
+        id: task-def
+        run: |
+          TASK_DEFINITION=$(aws ecs register-task-definition \
+            --cli-input-json file://deploy/observability-task.json \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)
+          echo "task-definition-arn=$TASK_DEFINITION" >> $GITHUB_OUTPUT
+          echo "Registered task definition: $TASK_DEFINITION"
+
+      - name: Deploy to ECS
+        run: |
+          aws ecs update-service \
+            --cluster ${{ env.ECS_CLUSTER }} \
+            --service ${{ env.ECS_SERVICE }} \
+            --task-definition ${{ steps.task-def.outputs.task-definition-arn }} \
+            --force-new-deployment
+
+      - name: Wait for deployment to complete
+        run: |
+          echo "Waiting for deployment to stabilize..."
+          aws ecs wait services-stable \
+            --cluster ${{ env.ECS_CLUSTER }} \
+            --services ${{ env.ECS_SERVICE }}
+          echo "Deployment completed successfully!"
+
+      - name: Verify deployment
+        run: |
+          SERVICE_STATUS=$(aws ecs describe-services \
+            --cluster ${{ env.ECS_CLUSTER }} \
+            --services ${{ env.ECS_SERVICE }} \
+            --query 'services[0].deployments[?status==`PRIMARY`].rolloutState' \
+            --output text)
+
+          echo "Deployment status: $SERVICE_STATUS"
+
+          if [ "$SERVICE_STATUS" == "COMPLETED" ]; then
+            echo "✅ Deployment verified successfully!"
+          else
+            echo "⚠️ Deployment status: $SERVICE_STATUS"
+            exit 1
+          fi

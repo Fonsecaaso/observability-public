@@ -1,0 +1,358 @@
+{
+    "family": "observability-stack",
+    "containerDefinitions": [
+        {
+            "cpu": 0,
+            "environment": [],
+            "essential": true,
+            "healthCheck": {
+                "command": [
+                    "CMD-SHELL",
+                    "wget -qO- http://localhost/observability || exit 1"
+                ],
+                "interval": 30,
+                "retries": 3,
+                "startPeriod": 55,
+                "timeout": 5
+            },
+            "image": "<instance_id>.amazonaws.com/nginx-observability:latest",
+            "logConfiguration": {
+                "logDriver": "awslogs",
+                "options": {
+                    "awslogs-group": "/ecs/observability",
+                    "awslogs-region": "us-east-1",
+                    "awslogs-stream-prefix": "nginx"
+                }
+            },
+            "mountPoints": [],
+            "name": "nginx",
+            "portMappings": [
+                {
+                    "containerPort": 80,
+                    "hostPort": 80,
+                    "protocol": "tcp"
+                }
+            ],
+            "systemControls": [],
+            "volumesFrom": []
+        },
+        {
+            "cpu": 0,
+            "environment": [
+                {
+                    "name": "GF_DATABASE_NAME",
+                    "value": "postgres"
+                },
+                {
+                    "name": "GF_SECURITY_ADMIN_PASSWORD",
+                    "value": "*****"
+                },
+                {
+                    "name": "GF_DATABASE_PASSWORD",
+                    "value": "*****"
+                },
+                {
+                    "name": "GF_SERVER_SERVE_FROM_SUB_PATH",
+                    "value": "true"
+                },
+                {
+                    "name": "GF_DATABASE_HOST",
+                    "value": "********.us-east-1.rds.amazonaws.com:5432"
+                },
+                {
+                    "name": "GF_SECURITY_ADMIN_USER",
+                    "value": "admin"
+                },
+                {
+                    "name": "GF_DATABASE_SSL_MODE",
+                    "value": "require"
+                },
+                {
+                    "name": "GF_DATABASE_USER",
+                    "value": "postgres"
+                },
+                {
+                    "name": "GF_SERVER_ROOT_URL",
+                    "value": "https://<your-domain>/observability/grafana/"
+                },
+                {
+                    "name": "GF_DATABASE_TYPE",
+                    "value": "postgres"
+                }
+            ],
+            "essential": false,
+            "healthCheck": {
+                "command": [
+                    "CMD-SHELL",
+                    "wget --spider -q http://localhost:3000/api/health || exit 1"
+                ],
+                "interval": 30,
+                "retries": 3,
+                "startPeriod": 120,
+                "timeout": 5
+            },
+            "image": "<instance_id>.amazonaws.com/grafana:latest",
+            "logConfiguration": {
+                "logDriver": "awslogs",
+                "options": {
+                    "awslogs-group": "/ecs/observability",
+                    "awslogs-region": "us-east-1",
+                    "awslogs-stream-prefix": "grafana"
+                }
+            },
+            "memoryReservation": 256,
+            "mountPoints": [],
+            "name": "grafana",
+            "portMappings": [
+                {
+                    "containerPort": 3000,
+                    "hostPort": 3000,
+                    "protocol": "tcp"
+                }
+            ],
+            "systemControls": [],
+            "volumesFrom": []
+        },
+        {
+            "command": [
+                "--config.file=/etc/prometheus/prometheus.yml",
+                "--storage.tsdb.path=/prometheus",
+                "--web.console.libraries=/etc/prometheus/console_libraries",
+                "--web.console.templates=/etc/prometheus/consoles",
+                "--web.enable-lifecycle",
+                "--storage.tsdb.retention.time=15d"
+            ],
+            "cpu": 0,
+            "environment": [],
+            "essential": false,
+            "healthCheck": {
+                "command": [
+                    "CMD-SHELL",
+                    "wget --spider -q http://localhost:9090/-/healthy || exit 1"
+                ],
+                "interval": 30,
+                "retries": 3,
+                "startPeriod": 60,
+                "timeout": 5
+            },
+            "image": "<instance_id>.amazonaws.com/prometheus:latest",
+            "logConfiguration": {
+                "logDriver": "awslogs",
+                "options": {
+                    "awslogs-group": "/ecs/observability",
+                    "awslogs-region": "us-east-1",
+                    "awslogs-stream-prefix": "prometheus"
+                }
+            },
+            "memoryReservation": 512,
+            "mountPoints": [],
+            "name": "prometheus",
+            "portMappings": [
+                {
+                    "containerPort": 9090,
+                    "hostPort": 9090,
+                    "protocol": "tcp"
+                }
+            ],
+            "systemControls": [],
+            "user": "65534:65534",
+            "volumesFrom": []
+        },
+        {
+            "command": [
+                "-config.file=/etc/loki/loki.yaml",
+                "-config.expand-env=true"
+            ],
+            "cpu": 0,
+            "environment": [
+                {
+                    "name": "LOKI_S3_BUCKET",
+                    "value": "<loki_s3_bucket_name>"
+                },
+                {
+                    "name": "AWS_REGION",
+                    "value": "us-east-1"
+                }
+            ],
+            "essential": false,
+            "healthCheck": {
+                "command": [
+                    "CMD-SHELL",
+                    "wget --spider -q http://localhost:3100/ready || exit 1"
+                ],
+                "interval": 30,
+                "retries": 3,
+                "startPeriod": 60,
+                "timeout": 5
+            },
+            "image": "<instance_id>.amazonaws.com/loki:latest",
+            "logConfiguration": {
+                "logDriver": "awslogs",
+                "options": {
+                    "awslogs-group": "/ecs/observability",
+                    "awslogs-region": "us-east-1",
+                    "awslogs-stream-prefix": "loki"
+                }
+            },
+            "memoryReservation": 1024,
+            "mountPoints": [
+                {
+                    "containerPath": "/loki",
+                    "readOnly": false,
+                    "sourceVolume": "loki-data"
+                }
+            ],
+            "name": "loki",
+            "portMappings": [
+                {
+                    "containerPort": 3100,
+                    "hostPort": 3100,
+                    "protocol": "tcp"
+                }
+            ],
+            "systemControls": [],
+            "user": "65534:65534",
+            "volumesFrom": []
+        },
+        {
+            "command": [
+                "-config.file=/etc/tempo/tempo.yaml",
+                "-config.expand-env=true"
+            ],
+            "cpu": 0,
+            "environment": [
+                {
+                    "name": "TEMPO_S3_BUCKET",
+                    "value": "<tempo_s3_bucket_name>"
+                },
+                {
+                    "name": "AWS_REGION",
+                    "value": "us-east-1"
+                }
+            ],
+            "essential": false,
+            "healthCheck": {
+                "command": [
+                    "CMD-SHELL",
+                    "wget --spider -q http://localhost:3200/ready || exit 1"
+                ],
+                "interval": 30,
+                "retries": 3,
+                "startPeriod": 90,
+                "timeout": 5
+            },
+            "image": "<instance_id>.amazonaws.com/tempo:latest",
+            "logConfiguration": {
+                "logDriver": "awslogs",
+                "options": {
+                    "awslogs-group": "/ecs/observability",
+                    "awslogs-region": "us-east-1",
+                    "awslogs-stream-prefix": "tempo"
+                }
+            },
+            "memoryReservation": 1024,
+            "mountPoints": [
+                {
+                    "containerPath": "/var/tempo",
+                    "readOnly": false,
+                    "sourceVolume": "tempo-data"
+                }
+            ],
+            "name": "tempo",
+            "portMappings": [
+                {
+                    "containerPort": 3200,
+                    "hostPort": 3200,
+                    "protocol": "tcp"
+                }
+            ],
+            "systemControls": [],
+            "user": "65534:65534",
+            "volumesFrom": []
+        },
+        {
+            "command": [
+                "--config=/etc/otel.yaml"
+            ],
+            "cpu": 0,
+            "environment": [],
+            "essential": false,
+            "healthCheck": {
+                "command": [
+                    "CMD-SHELL",
+                    "wget --spider -q http://localhost:13133/ || exit 1"
+                ],
+                "interval": 30,
+                "retries": 3,
+                "startPeriod": 90,
+                "timeout": 5
+            },
+            "image": "<instance_id>.amazonaws.com/otel-collector:latest",
+            "logConfiguration": {
+                "logDriver": "awslogs",
+                "options": {
+                    "awslogs-group": "/ecs/observability",
+                    "awslogs-region": "us-east-1",
+                    "awslogs-stream-prefix": "otel-collector"
+                }
+            },
+            "memoryReservation": 256,
+            "mountPoints": [],
+            "name": "otel-collector",
+            "portMappings": [
+                {
+                    "containerPort": 4317,
+                    "hostPort": 4317,
+                    "protocol": "tcp"
+                },
+                {
+                    "containerPort": 4318,
+                    "hostPort": 4318,
+                    "protocol": "tcp"
+                },
+                {
+                    "containerPort": 8889,
+                    "hostPort": 8889,
+                    "protocol": "tcp"
+                },
+                {
+                    "containerPort": 13133,
+                    "hostPort": 13133,
+                    "protocol": "tcp"
+                }
+            ],
+            "systemControls": [],
+            "volumesFrom": []
+        }
+    ],
+    "taskRoleArn": "arn:aws:iam::<aws_account_id>:role/ecsTaskRole",
+    "executionRoleArn": "arn:aws:iam::<aws_account_id>:role/ecsTaskExecutionRole",
+    "networkMode": "awsvpc",
+    "volumes": [
+        {
+            "efsVolumeConfiguration": {
+                "fileSystemId": "<efs_file_system_id>",
+                "rootDirectory": "/loki",
+                "transitEncryption": "DISABLED"
+            },
+            "name": "loki-data"
+        },
+        {
+            "efsVolumeConfiguration": {
+                "fileSystemId": "<efs_file_system_id>",
+                "rootDirectory": "/tempo",
+                "transitEncryption": "DISABLED"
+            },
+            "name": "tempo-data"
+        }
+    ],
+    "placementConstraints": [],
+    "requiresCompatibilities": [
+        "FARGATE"
+    ],
+    "cpu": "1024",
+    "memory": "4096",
+    "ephemeralStorage": {
+        "sizeInGiB": 40
+    }
+}

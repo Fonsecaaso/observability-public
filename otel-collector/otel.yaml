@@ -1,0 +1,102 @@
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+processors:
+  resource:
+    attributes:
+      - key: service.name
+        value: tinyurl-api
+        action: upsert
+
+  batch:
+    timeout: 10s
+    send_batch_size: 1024
+
+  # Metrics processor - removes unnecessary attributes
+  filter/metrics:
+    metrics:
+      exclude:
+        match_type: strict
+        metric_names:
+          - unwanted.metric
+
+  # Transform processor to rename OTEL metrics to Prometheus format
+  transform:
+    metric_statements:
+      - context: metric
+        statements:
+          # HTTP metrics
+          - replace_pattern(name, "^http\\.requests\\.total$", "http_requests_total")
+          - replace_pattern(name, "^http\\.request\\.duration$", "http_request_duration_seconds")
+          - replace_pattern(name, "^http\\.request\\.size$", "http_request_size_bytes")
+          - replace_pattern(name, "^http\\.response\\.size$", "http_response_size_bytes")
+          - replace_pattern(name, "^http\\.requests\\.in_flight$", "http_requests_in_flight")
+          # Application metrics
+          - replace_pattern(name, "^url\\.creation\\.total$", "url_creation_total")
+          - replace_pattern(name, "^url\\.access\\.total$", "url_access_total")
+          - replace_pattern(name, "^cache\\.hits\\.total$", "cache_hits_total")
+          - replace_pattern(name, "^cache\\.misses\\.total$", "cache_misses_total")
+          # System metrics
+          - replace_pattern(name, "^go\\.goroutines$", "go_goroutines_count")
+          - replace_pattern(name, "^memory\\.usage$", "memory_usage_bytes")
+          # Database metrics
+          - replace_pattern(name, "^db\\.connections\\.in_use$", "db_connections_in_use")
+          - replace_pattern(name, "^db\\.connections\\.idle$", "db_connections_idle")
+
+exporters:
+  # Export traces to Tempo
+  # In ECS awsvpc mode, containers in the same task communicate via localhost
+  # Tempo OTLP receiver listens on port 14250
+  otlp/tempo:
+    endpoint: localhost:14250
+    tls:
+      insecure: true
+
+  # Export logs to Loki via HTTP
+  otlphttp/loki:
+    endpoint: http://localhost:3100/otlp
+    tls:
+      insecure: true
+
+  # Export metrics to Prometheus (scrape endpoint)
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    # namespace: tinyurl  # Removed to match dashboard expectations
+    const_labels:
+      environment: production
+
+  # Debug exporter (logs to console)
+  debug:
+    verbosity: detailed
+    sampling_initial: 5
+    sampling_thereafter: 200
+
+service:
+  extensions: [health_check]
+  pipelines:
+    # TRACES pipeline
+    traces:
+      receivers: [otlp]
+      processors: [resource, batch]
+      exporters: [otlp/tempo, debug]
+
+    # METRICS pipeline
+    metrics:
+      receivers: [otlp]
+      processors: [resource, filter/metrics, transform, batch]
+      exporters: [prometheus, debug]
+
+    # LOGS pipeline
+    logs:
+      receivers: [otlp]
+      processors: [resource, batch]
+      exporters: [otlphttp/loki, debug]
